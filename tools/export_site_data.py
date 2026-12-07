@@ -110,7 +110,7 @@ DEFAULT_SETTINGS = {
     "lowestPenalty": 5,
     "lowestCount": 2,
     "missPlayoffsPenalty": 10,
-    "keepers": {"2026": ["RJ Harvey", "Terry McLaurin", "George Kittle", "Jaylen Warren", "Quinshon Judkins", "Rhamondre Stevenson",
+    "keepers": {"2026": ["RJ Harvey", "Terry McLaurin", "George Kittle", "Tyler Warren", "Quinshon Judkins", "Rhamondre Stevenson",
                          "Alec Pierce", "Blake Corum", "Los Angeles Rams", "Rico Dowdle", "Michael Wilson"]},
     "feeNote": "League fee is $100 plus $71 for the weekly prizes. A hurt or bye-week player left in the lineup costs $20, added to the 1st place prize.",
     "weeklyPayouts": [
