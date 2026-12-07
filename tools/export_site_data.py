@@ -1242,8 +1242,10 @@ def build(workbook, out_dir):
     # ============ keeper list for next year's draft (data/keepers.json) ============
     # Rules: cost = the round the player was drafted this year (before round 5 -> round 5; after round 10 or undrafted -> round 10);
     # not a keeper in this year's draft; on the roster when the season ends; a player picked up after week KEEPER_LATE_WEEK
-    # only counts if he starts in a real playoff game (3rd-place, toilet bowl and other consolation games do not count).
-    KEEPER_LATE_WEEK = 13
+    # (i.e. not on the roster at the end of that week) only counts if he starts in week 13 or 14 or in a real playoff game
+    # (3rd-place, toilet bowl and other consolation games do not count).
+    KEEPER_LATE_WEEK = 12
+    LATE_START_OK = ("Regular", "Playoff - Quarterfinal", "Playoff - Semifinal", "Playoff - Championship")
     y_k = latest_year
     _dst_last = {str(nm_).split()[-1].lower() for nm_, p_ in players.values() if nm_ and p_ in ("DST", "DEF")}
     _full = {re.sub(r"[^a-z ]", "", str(nm_).lower().replace("-", " ")).strip() for nm_, p_ in players.values() if nm_ and p_ not in ("DST", "DEF")}
@@ -1266,7 +1268,6 @@ def build(workbook, out_dir):
             by_team_week[rts_][rw_].append((rpid_, rst_, rpts_))
     n_k = sum(1 for v_ in team_rows.values() if v_["year"] == y_k)
     champion_k = any(v_["result"] == "Champion" for v_ in team_rows.values() if v_["year"] == y_k)
-    PLAYOFF_REAL = ("Playoff - Quarterfinal", "Playoff - Semifinal", "Playoff - Championship")
     keepers_out, last_wk_k = [], 0
     for tsid_, weeks_ in by_team_week.items():
         o_ = team_rows[tsid_]["owner"] if tsid_ in team_rows else None
@@ -1274,13 +1275,13 @@ def build(workbook, out_dir):
             continue
         wl_ = max(weeks_)
         last_wk_k = max(last_wk_k, wl_)
-        on13 = {x_[0] for x_ in weeks_.get(KEEPER_LATE_WEEK, [])}
+        on_cut = {x_[0] for x_ in weeks_.get(KEEPER_LATE_WEEK, [])}
         pts_k = defaultdict(float)
         started_po = set()
         for w_, lst_ in weeks_.items():
             for pid_, st_, pt_ in lst_:
                 pts_k[pid_] += pt_ or 0
-                if st_ and w_ > KEEPER_LATE_WEEK and game_type.get((y_k, w_, tsid_)) in PLAYOFF_REAL:
+                if st_ and w_ > KEEPER_LATE_WEEK and game_type.get((y_k, w_, tsid_)) in LATE_START_OK:
                     started_po.add(pid_)
         plist = []
         for pid_, st_, pt_ in weeks_[wl_]:
@@ -1293,13 +1294,13 @@ def build(workbook, out_dir):
             status, note = "ok", ""
             if key_ in kept_k:
                 status, note = "no", f"Was a keeper in the {y_k} draft"
-            elif wl_ > KEEPER_LATE_WEEK and pid_ not in on13:
+            elif wl_ > KEEPER_LATE_WEEK and pid_ not in on_cut:
                 if pid_ in started_po:
-                    note = "Picked up after week %d and started in a playoff game" % KEEPER_LATE_WEEK
+                    note = "Picked up after week %d and has started since, so he counts" % KEEPER_LATE_WEEK
                 elif champion_k:
-                    status, note = "no", "Picked up after week %d and did not play in a real playoff game" % KEEPER_LATE_WEEK
+                    status, note = "no", "Picked up after week %d and never started in week 13, 14 or a real playoff game" % KEEPER_LATE_WEEK
                 else:
-                    status, note = "pending", "Picked up after week %d: must start in a real playoff game" % KEEPER_LATE_WEEK
+                    status, note = "pending", "Picked up after week %d: must start in week 13, 14 or a real playoff game" % KEEPER_LATE_WEEK
             plist.append({"name": nm_, "pos": "DST" if pos_ == "DEF" else pos_, "round": rd_, "by": by_, "cost": cost,
                           "status": status, "note": note, "pts": rnd(pts_k.get(pid_, 0.0), 1)})
         plist.sort(key=lambda d: ({"ok": 0, "pending": 1, "no": 2}[d["status"]], -d["pts"], d["name"]))
