@@ -994,9 +994,32 @@ def build(workbook, out_dir):
         st_end, rank_end = standings_after(y, reg_len)
         reg_complete = last_done >= reg_len
         top_pf_o = max(st_end, key=lambda o: st_end[o][3]) if st_end else None
-        missed = [team_rows[ts]["owner"] for ts in tss if not team_rows[ts]["made"]] if complete else []
+        # teams that miss the playoffs each pay the toilet-bowl penalty. Charged as soon as the regular season is over (the
+        # final standings decide who is in: record, then points for); once the season is finished the recorded result is used.
+        n_po = int((season_info.get(y) or {}).get("numPlayoffTeams") or 6)
+        if complete:
+            missed = [team_rows[ts]["owner"] for ts in tss if not team_rows[ts]["made"]]
+        elif reg_complete:
+            missed = [o for o in rank_end[n_po:] if o in {team_rows[ts]["owner"] for ts in tss}]
+        else:
+            missed = []
         tb_pot = settings["missPlayoffsPenalty"] * len(missed)
-        tb_winner = oid_of((settings.get("toiletBowlWinner") or {}).get(str(y)))
+        tb_winner = oid_of((settings.get("toiletBowlWinner") or {}).get(str(y)))        # an entry in league_settings.json always wins
+        tb_txt = "toilet bowl"
+        if tb_winner is None and missed:
+            # automatic: the winner of the last consolation game between two non-playoff teams that both won their previous consolation game
+            own_ = lambda ts_: team_rows[ts_]["owner"] if ts_ in team_rows else None
+            cons_ = [(w_, ta_, sa_, tb_, sb_) for gy_, w_, gt_, ta_, sa_, tb_, sb_ in games if gy_ == y and gt_ == "Consolation"]
+            won_ = {}
+            for w_, ta_, sa_, tb_, sb_ in cons_:
+                won_[(w_, own_(ta_))], won_[(w_, own_(tb_))] = sa_ > sb_, sb_ > sa_
+            if cons_:
+                lw_ = max(c_[0] for c_ in cons_)
+                fin_ = [c_ for c_ in cons_ if c_[0] == lw_ and own_(c_[1]) in missed and own_(c_[3]) in missed
+                        and won_.get((lw_ - 1, own_(c_[1]))) and won_.get((lw_ - 1, own_(c_[3]))) and c_[2] != c_[4]]
+                if len(fin_) == 1:
+                    tb_winner = own_(fin_[0][1] if fin_[0][2] > fin_[0][4] else fin_[0][3])
+                    tb_txt = "won the toilet bowl (consolation final, week %d)" % lw_
         season_end = []
 
         def end_item(i, label, amount, who, txt, ready, rule=""):
@@ -1013,11 +1036,13 @@ def build(workbook, out_dir):
                  f"{wlt(*st_end[rank_end[0]][:3])}" if rank_end else "", reg_complete)
         end_item("mostPoints", "Most points in the regular season", sp["mostPoints"], top_pf_o,
                  f"{st_end[top_pf_o][3]:,.1f} PF" if top_pf_o else "", reg_complete)
-        end_item("toilet", f"Toilet bowl winner (pot of ${tb_pot})" if complete else "Toilet bowl winner",
-                 tb_pot if complete else settings["missPlayoffsPenalty"] * 6, tb_winner, "toilet bowl", complete and tb_winner is not None,
+        end_item("toilet", f"Toilet bowl winner (pot of ${tb_pot})" if reg_complete else "Toilet bowl winner",
+                 tb_pot if reg_complete else settings["missPlayoffsPenalty"] * 6, tb_winner, tb_txt, complete and tb_winner is not None,
                  rule="Funded by the $%d penalty from each team that misses the playoffs." % settings["missPlayoffsPenalty"])
         for o in missed:
             owes_pen[o] += settings["missPlayoffsPenalty"]
+            manual_pens.append({"week": reg_len, "slug": slug.get(o), "nick": nick(o), "amount": settings["missPlayoffsPenalty"],
+                                "note": "Missed the playoffs (toilet bowl pot)"})
 
         weekly_total = sum(x["amount"] for x in schedule)
         board = sorted(({"slug": slug.get(o), "nick": nick(o), "won": rnd(v)} for o, v in won.items() if v),
@@ -1262,6 +1287,14 @@ def build(workbook, out_dir):
         t_ = team_rows.get(tsid_)
         drafted_k[kkey(nm_)] = (rd_, nick(t_["owner"]) if t_ and t_["owner"] in slug else None)
     kept_k = {kkey(n_) for n_ in (settings.get("keepers") or {}).get(str(y_k), [])}
+    # roster to list: Sleeper's CURRENT roster (power_projections.json, refreshed on every update) while the season is on;
+    # once the champion is decided it is frozen to the roster at the end of the season (offseason moves do not count)
+    sl2pid = {str(sid_): canon.get(pids_[0], pids_[0]) for sid_, pids_ in _grp.items()}
+    cur_by_tsid = {}
+    if proj and proj.get("season") == y_k and proj.get("currentRoster") and not any(
+            v_["result"] == "Champion" for v_ in team_rows.values() if v_["year"] == y_k):
+        cur_by_tsid = {f"{y_k}-{oid_}": ids_ for oid_, ids_ in proj["currentRoster"].items()}
+    cur_week_k = int(proj.get("firstWeek") or 0) if cur_by_tsid else 0
     by_team_week = defaultdict(lambda: defaultdict(list))   # tsid -> week -> roster rows (this season)
     for ry_, rw_, rts_, rpid_, rst_, rpts_ in roster:
         if ry_ == y_k and rts_ in teams:
@@ -1284,8 +1317,17 @@ def build(workbook, out_dir):
                 if st_ and w_ > KEEPER_LATE_WEEK and game_type.get((y_k, w_, tsid_)) in LATE_START_OK:
                     started_po.add(pid_)
         plist = []
-        for pid_, st_, pt_ in weeks_[wl_]:
-            nm_, pos_ = pinfo(pid_)
+        if tsid_ in cur_by_tsid:
+            now_ids = [sl2pid.get(str(x_)) or "SL:" + str(x_) for x_ in cur_by_tsid[tsid_]]
+        else:
+            now_ids = [x_[0] for x_ in weeks_[wl_]]
+        now_wk = max(wl_, cur_week_k)
+        for pid_ in now_ids:
+            if str(pid_).startswith("SL:"):                  # on Sleeper now but not in the workbook yet (just picked up)
+                pi_ = (proj.get("players") or {}).get(pid_[3:]) or {}
+                nm_, pos_ = pi_.get("n") or pid_[3:], pi_.get("p") or ""
+            else:
+                nm_, pos_ = pinfo(pid_)
             if bos.EXCLUDE_K_DST and pos_ in ("K", "DST"):
                 continue
             key_ = kkey(nm_, pos_)
@@ -1294,7 +1336,7 @@ def build(workbook, out_dir):
             status, note = "ok", ""
             if key_ in kept_k:
                 status, note = "no", f"Was a keeper in the {y_k} draft"
-            elif wl_ > KEEPER_LATE_WEEK and pid_ not in on_cut:
+            elif now_wk > KEEPER_LATE_WEEK and KEEPER_LATE_WEEK in weeks_ and pid_ not in on_cut:
                 if pid_ in started_po:
                     note = "Picked up after week %d and has started since, so he counts" % KEEPER_LATE_WEEK
                 elif champion_k:
@@ -1309,7 +1351,128 @@ def build(workbook, out_dir):
     write_json(os.path.join(out_dir, "keepers.json"), {
         "season": y_k, "draftYear": y_k + 1, "complete": champion_k, "lateWeek": KEEPER_LATE_WEEK, "weekThrough": last_wk_k,
         "asOf": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "rosterSource": "sleeper" if cur_by_tsid else "workbook", "rosterAsOf": (proj or {}).get("fetchedAt") if cur_by_tsid else None,
         "keptLastDraft": [d_ for d_ in settings.get("keepers", {}).get(str(y_k), [])], "owners": keepers_out})
+
+    # ============ week-14 prize race (home page): who is winning each end-of-week-14 / end-of-regular-season prize right now ============
+    # A snapshot as of the last GitHub update (not live in the browser). Shown only while week 14 is being played:
+    # fetch_projections.py saved the scores so far in power_projections.json ("liveWeek") and the workbook does not have week 14 yet.
+    FINALE_WEEK = 14
+    fin_path = os.path.join(out_dir, "finale.json")
+    lw_ = (proj or {}).get("liveWeek") if proj else None
+    n_f = sum(1 for v_ in team_rows.values() if v_["year"] == y_k)
+    done_f = sorted(w_ for (yy_, w_), lst_ in reg_rows.items() if yy_ == y_k and len(lst_) >= n_f)
+    last_f = max(done_f, default=0)
+    pairs_f = (((proj or {}).get("matchups") or {}).get("pairs")) if proj else None
+    if (lw_ and int(lw_.get("week") or 0) == FINALE_WEEK and last_f < FINALE_WEEK and pairs_f
+            and (proj or {}).get("matchups", {}).get("week") == FINALE_WEEK):
+        own_f = lambda oid_: (team_rows.get(f"{y_k}-{oid_}") or {}).get("owner")
+        live_pts = {own_f(oid_): float(v_.get("pts") or 0) for oid_, v_ in lw_["teams"].items() if own_f(oid_) in slug}
+        opp_f = {}
+        for a_, b_ in pairs_f:
+            oa_, ob_ = own_f(a_), own_f(b_)
+            if oa_ in slug and ob_ in slug:
+                opp_f[oa_], opp_f[ob_] = ob_, oa_
+        started_f = any(v_ > 0 for v_ in live_pts.values())
+        st_f, _rank_f = standings_after(y_k, last_f) if last_f else ({}, [])
+        owners_f = [o_ for o_ in (st_f or {}) if o_ in slug] or [o_ for o_ in live_pts]
+        base_f = {o_: list(st_f[o_]) if o_ in st_f else [0, 0, 0, 0.0] for o_ in owners_f}
+        # record "if the week ended now": every game with a different score counts, an equal score is a tie only once someone has scored
+        now_f = {o_: list(base_f[o_]) for o_ in owners_f}
+        res_f = {}
+        for o_ in owners_f:
+            op_ = opp_f.get(o_)
+            if op_ is None:
+                continue
+            a_, b_ = live_pts.get(o_, 0.0), live_pts.get(op_, 0.0)
+            r_ = "W" if a_ > b_ else "L" if a_ < b_ else "T"
+            res_f[o_] = r_
+            if started_f:
+                now_f[o_]["WLT".index(r_)] += 1
+            now_f[o_][3] += a_
+        gp_ = lambda v_: v_[0] + 0.5 * v_[2]
+        rank_now = sorted(owners_f, key=lambda o_: (-(gp_(now_f[o_]) / max(1, sum(now_f[o_][:3]))), -now_f[o_][3], nick(o_)))
+        rank_prev = sorted(owners_f, key=lambda o_: (-(gp_(base_f[o_]) / max(1, sum(base_f[o_][:3]))), -base_f[o_][3], nick(o_)))
+        T_ = lambda o_: {"t": nick(o_), "slug": slug[o_]}
+        N_ = lambda x_, d_=2: {"t": f"{x_:,.{d_}f}"}
+        rec_ = lambda v_: {"t": wlt(v_[0], v_[1], v_[2])}
+        fin_prizes = []
+
+        # 1) top-scoring non-QB player of the season (points all season, rostered weeks, plus this week so far)
+        cur_own = {}
+        for oid_, ids_ in (proj.get("currentRoster") or {}).items():
+            for sid_ in ids_:
+                cur_own[sl2pid.get(str(sid_)) or "SL:" + str(sid_)] = own_f(oid_)
+        live_by_pid = defaultdict(float)
+        if not any(w_ == FINALE_WEEK for (yy_, w_, _p) in roster_at if yy_ == y_k):
+            for oid_, v_ in lw_["teams"].items():
+                for sid_, pt_ in (v_.get("players") or {}).items():
+                    live_by_pid[sl2pid.get(str(sid_)) or "SL:" + str(sid_)] += float(pt_ or 0)
+        tot_p = defaultdict(float)
+        for pid_, pt_ in season_pts[y_k].items():
+            tot_p[pid_] += pt_
+        for pid_, pt_ in live_by_pid.items():
+            tot_p[pid_] += pt_
+        def _pinfo_f(pid_):
+            if str(pid_).startswith("SL:"):
+                pi_ = (proj.get("players") or {}).get(pid_[3:]) or {}
+                return pi_.get("n") or pid_[3:], pi_.get("p") or ""
+            nm_, pos_ = pinfo(pid_)
+            return nm_, pos_
+        cand = []
+        for pid_, pt_ in tot_p.items():
+            nm_, pos_ = _pinfo_f(pid_)
+            if pos_ in ("QB", ""):
+                continue
+            cand.append((pt_, nm_, "DST" if pos_ == "DEF" else pos_, pid_))
+        cand.sort(key=lambda x_: (-x_[0], x_[1]))
+        lead_ = cand[0][0] if cand else 0
+        rows1 = []
+        for pt_, nm_, pos_, pid_ in cand[:4]:
+            ow_ = cur_own.get(pid_)
+            rows1.append([{"t": nm_}, {"t": pos_}, N_(pt_, 1), N_(live_by_pid.get(pid_, 0.0), 1),
+                          T_(ow_) if ow_ in slug else {"t": "not on a roster"}, {"t": "" if pt_ == lead_ else f"-{lead_ - pt_:,.1f}"}])
+        fin_prizes.append({"id": "w14a", "amount": 50, "label": "Team of the top-scoring non-QB player of the season",
+                           "cols": ["Player", "Pos", "Season pts", "Wk 14 so far", "Prize goes to", "Behind"], "rows": rows1,
+                           "note": "Points from every week he was on a roster, plus week 14 so far. The prize goes to the team that has him at the end of week 14."})
+
+        # 2) beat the best-ranked loser of the week (standings after week 14; a team that is losing right now would be a loser)
+        pos_now = {o_: i_ + 1 for i_, o_ in enumerate(rank_now)}
+        losing = [o_ for o_ in rank_now if res_f.get(o_) in ("L", "T")]
+        rows2 = []
+        for o_ in losing[:4]:
+            op_ = opp_f[o_]
+            a_, b_ = live_pts.get(o_, 0.0), live_pts.get(op_, 0.0)
+            rows2.append([{"t": f"#{pos_now[o_]}"}, T_(o_), N_(a_), N_(b_), T_(op_),
+                          {"t": "not started" if not started_f else "tied" if a_ == b_ else f"losing by {b_ - a_:,.2f}"}])
+        fin_prizes.append({"id": "w14b", "amount": 50, "label": "Beat the best-ranked loser of the week",
+                           "cols": ["Rank", "Team that would lose", "Score", "Opponent score", "Prize goes to", "Status"], "rows": rows2,
+                           "note": "Ranked by the standings after week 14 if it ended now. The best-ranked team that loses its game gives the prize to the team that beat it. It changes whenever a game flips."})
+
+        # 3) 1st in regular-season standings
+        rows3 = []
+        for o_ in rank_now[:4]:
+            rows3.append([{"t": f"#{rank_now.index(o_) + 1}"}, T_(o_), rec_(base_f[o_]),
+                          {"t": ("not started" if not started_f else {"W": "winning", "L": "losing", "T": "tied"}.get(res_f.get(o_), "bye"))},
+                          rec_(now_f[o_]), N_(now_f[o_][3], 1)])
+        fin_prizes.append({"id": "reg1", "amount": 100, "label": "1st in regular-season standings",
+                           "cols": ["Rank", "Team", f"Record thru wk {last_f}", "Week 14", "Record if it ended now", "PF"], "rows": rows3,
+                           "note": "Best record, then points for. Week 14 is counted as it stands right now."})
+
+        # 4) most points in the regular season
+        by_pf = sorted(owners_f, key=lambda o_: (-now_f[o_][3], nick(o_)))
+        lead_pf = now_f[by_pf[0]][3] if by_pf else 0
+        rows4 = []
+        for i_, o_ in enumerate(by_pf[:4]):
+            rows4.append([{"t": f"#{i_ + 1}"}, T_(o_), N_(base_f[o_][3], 1), N_(live_pts.get(o_, 0.0), 1), N_(now_f[o_][3], 1),
+                          {"t": "" if i_ == 0 else f"-{lead_pf - now_f[o_][3]:,.1f}"}])
+        fin_prizes.append({"id": "mostpf", "amount": 100, "label": "Most points in the regular season",
+                           "cols": ["Rank", "Team", f"PF thru wk {last_f}", "Wk 14 so far", "PF total", "Behind"], "rows": rows4,
+                           "note": "Total points for over the regular season, week 14 counted as it stands right now."})
+        write_json(fin_path, {"season": y_k, "week": FINALE_WEEK, "asOf": proj.get("fetchedAt"), "lastDone": last_f,
+                              "started": started_f, "prizes": fin_prizes})
+    elif os.path.exists(fin_path):
+        os.remove(fin_path)                             # not week 14 (or week 14 is scored): the home page hides the section
     pr_lineup, pr_bench = {}, {}                       # week -> {tsid: projected points}
     ts_of = {}
     if proj:

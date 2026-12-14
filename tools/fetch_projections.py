@@ -68,6 +68,7 @@ def main():
     # ---- current rosters, tied to the same owner ids the workbook uses ----
     owner_map = load_owner_map()
     teams = {}
+    current_roster = {}                                          # owner id -> EVERY player on the roster now (starters, bench, IR, taxi), for the keeper list
     roster_owner = {}                                            # Sleeper roster_id -> owner id (for this week's matchups)
     for ro in sleeper_client.get_rosters(SLEEPER_SEED_LEAGUE_ID):
         uid = ro.get("owner_id")
@@ -79,6 +80,7 @@ def main():
         roster_owner[ro["roster_id"]] = info["owner_id"]
         out_of_play = set(ro.get("reserve") or []) | set(ro.get("taxi") or [])     # IR / taxi cannot start
         teams[info["owner_id"]] = [p for p in (ro.get("players") or []) if p not in out_of_play]
+        current_roster[info["owner_id"]] = sorted({*(ro.get("players") or []), *(ro.get("reserve") or []), *(ro.get("taxi") or [])})
     needed = {p for ps_ in teams.values() for p in ps_}
     print(f"   {len(teams)} rosters, {len(needed)} players")
 
@@ -109,6 +111,7 @@ def main():
 
     # ---- who plays whom this week (for the home page "This week's matchups") ----
     matchups = None
+    live_week = None                                             # scores so far this week (for the week-14 prize race on the home page)
     try:
         mrows = sleeper_client.get_matchups(SLEEPER_SEED_LEAGUE_ID, first_week)
         by_id = {}
@@ -116,6 +119,13 @@ def main():
             if m.get("matchup_id") is not None and m.get("roster_id") in roster_owner:
                 by_id.setdefault(m["matchup_id"], []).append(roster_owner[m["roster_id"]])
         pairs = [v for _, v in sorted(by_id.items()) if len(v) == 2]
+        lw_teams = {}
+        for m in mrows or []:
+            oid = roster_owner.get(m.get("roster_id"))
+            if oid is not None:
+                lw_teams[oid] = {"pts": round(float(m.get("points") or 0), 2),
+                                 "players": {str(k): round(float(v or 0), 2) for k, v in (m.get("players_points") or {}).items()}}
+        live_week = {"week": first_week, "teams": lw_teams}
         if pairs:
             matchups = {"week": first_week, "pairs": pairs}
             print(f"   week {first_week}: {len(pairs)} matchups")
@@ -126,8 +136,9 @@ def main():
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump({"season": season, "fetchedAt": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                    "field": field, "firstWeek": first_week, "lastWeek": last_week,
-                   "teams": teams, "players": players, "weeks": weeks, "matchups": matchups,
-                   "leagueId": SLEEPER_SEED_LEAGUE_ID, "rosterOwner": {str(k): v for k, v in roster_owner.items()}}, f)
+                   "teams": teams, "players": players, "weeks": weeks, "matchups": matchups, "liveWeek": live_week,
+                   "leagueId": SLEEPER_SEED_LEAGUE_ID, "rosterOwner": {str(k): v for k, v in roster_owner.items()},
+                   "currentRoster": current_roster}, f)
     print(f"Saved {OUT}")
 
 
