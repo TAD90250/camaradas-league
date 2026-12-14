@@ -39,7 +39,7 @@ L.boot("keepers.html", "Keepers", async (meta) => {
   catch (e) { $("#kBody").innerHTML = "<p class='note'>The keeper list has not been built yet. Run the site update once and it will appear here.</p>"; return; }
   const want = new URLSearchParams(location.search).get("o");
   let slug = (K.owners.find((x) => x.slug === want) || K.owners[0]).slug;
-  $("#pageSub").textContent = K.draftYear + " draft · rosters through week " + K.weekThrough;
+  $("#pageSub").textContent = K.draftYear + " draft · " + (K.rosterSource === "sleeper" ? "current rosters" : "rosters through week " + K.weekThrough);
   function draw() {
     const e = K.owners.find((x) => x.slug === slug);
     $("#onav").innerHTML = K.owners.map((x) => '<a href="keepers.html?o=' + encodeURIComponent(x.slug) + '"' + (x.slug === slug ? ' class="on"' : "") + ">" + esc(x.nick) + "</a>").join("");
@@ -48,7 +48,7 @@ L.boot("keepers.html", "Keepers", async (meta) => {
     $("#kTitle").textContent = e.nick + "'s keeper list";
     $("#kSub").textContent = ok + " eligible" + (pend ? " · " + pend + " pending" : "");
     $("#kBody").innerHTML = L.keeperTable(e, K);
-    $("#warn").innerHTML = K.complete ? "" : '<div class="warn">Live list: it follows each roster as it is now (through week ' + K.weekThrough + '). Rosters can still change, so the final list is set when the season ends.</div>';
+    $("#warn").innerHTML = K.complete ? "" : '<div class="warn">Live list: it follows each team\'s current Sleeper roster' + (K.rosterAsOf ? " (updated " + esc(K.rosterAsOf) + ")" : " (through week " + K.weekThrough + ")") + '. Rosters can still change, so the final list is set when the season ends.</div>';
   }
   $("#onav").addEventListener("click", (ev) => {
     const a = ev.target.closest("a"); if (!a) return;

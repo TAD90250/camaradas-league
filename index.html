@@ -43,6 +43,12 @@
       <div id="lvBody"></div>
     </section>
 
+    <section id="finale" hidden>
+      <h2 class="sec-title"><span id="fnTitle">Week 14 prize race</span> <small id="fnSub"></small></h2>
+      <div id="fnGrid" style="display:grid;grid-template-columns:minmax(0,1fr);gap:16px"></div>
+      <p class="note" id="fnNote"></p>
+    </section>
+
     <section id="thisweek" hidden>
       <h2 class="sec-title"><span id="twTitle">This week's matchups</span> <small id="twSub"></small></h2>
       <div class="pills" id="twPills" role="group" aria-label="Which games count"></div>
@@ -95,6 +101,26 @@ L.boot("index.html", null, async (meta) => {
 
   // weekly prize watch: live leader from Sleeper (needs data/live.json)
   try { if (window.LiveTracker) LiveTracker.init(L); } catch (e) { /* section stays hidden */ }
+
+  // week-14 prize race: top 4 for each end-of-week-14 / end-of-regular-season prize (needs data/finale.json, only exists during week 14)
+  try {
+    const F = await getJSON("data/finale.json");
+    if (F.prizes && F.prizes.length) {
+      $("#fnTitle").textContent = "Week " + F.week + " prize race";
+      $("#fnSub").textContent = "who wins each prize if it ended at the last update" + (F.asOf ? " (" + F.asOf + ")" : "");
+      const cell = (c) => c.slug ? ownerLink(c.slug, c.t) : esc(c.t);
+      $("#fnGrid").innerHTML = F.prizes.map((p) =>
+        "<div class='card'><div class='pad'><h3 class='sub-title' style='margin:0 0 2px'>$" + p.amount + " &middot; " + esc(p.label) + "</h3>" +
+        "<p class='muted' style='margin:0 0 8px;font-size:.85rem'>" + esc(p.note) + "</p></div>" +
+        "<div class='table-wrap'><table><thead><tr>" + p.cols.map((c) => "<th>" + esc(c) + "</th>").join("") + "</tr></thead><tbody>" +
+        (p.rows.length ? p.rows.map((r, i) => "<tr" + (i === 0 ? " style='font-weight:600'" : "") + ">" + r.map((c) => "<td>" + cell(c) + "</td>").join("") + "</tr>").join("")
+          : "<tr><td colspan='" + p.cols.length + "' class='muted'>Nobody is trailing yet.</td></tr>") +
+        "</tbody></table></div></div>").join("");
+      $("#fnNote").textContent = (F.started ? "" : "Week " + F.week + " has not started yet, so this shows the standings through week " + F.lastDone + ". ") +
+        "A snapshot from the last GitHub update, not live; the first row of each table is the current leader.";
+      $("#finale").hidden = false;
+    }
+  } catch (e) { /* no finale file: section stays hidden */ }
 
   // this week's matchups: all-time series and current streak for each pairing
   try {
