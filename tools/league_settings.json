@@ -170,7 +170,8 @@
   ],
 "penalties": [
   {"year": 2026, "week": 1, "owner": "pepe", "amount": 20, "note": "Hurt or bye-week player left on the roster"},
-  {"year": 2026, "week": 5, "owner": "amir", "amount": 20, "note": "Hurt or bye-week player left on the roster"}
+  {"year": 2026, "week": 5, "owner": "amir", "amount": 20, "note": "Hurt or bye-week player left on the roster"},
+  {"year": 2026, "week": 14, "owner": "chaps", "amount": 20, "note": "Player left on roster who did not play"}
 ],
   "fees": [
     {
